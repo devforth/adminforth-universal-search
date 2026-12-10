@@ -1,6 +1,6 @@
 {
   "name": "@adminforth/universal-search",
-  "version": "0.0.1",
+  "version": "0.0.0-semantic-release",
   "description": "Universal quick search input plugin for AdminForth (injected before action buttons)",
   "type": "module",
   "engines": {
