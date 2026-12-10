@@ -119,7 +119,6 @@ const transformer = async ({ query }: { query: any }) => {
   const term = String(
     (query?.body?.__universal_search_term ??
      query?.__universal_search_term ??
-     (global as any).__universal_search_term ??
      '')
   ).trim();
 
