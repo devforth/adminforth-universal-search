@@ -122,11 +122,8 @@ const transformer = async ({ query }: { query: any }) => {
      '')
   ).trim();
 
-  const incoming = Array.isArray(query?.filters)
-    ? query.filters
-    : Array.isArray(query?.body?.filters)
-      ? query.body.filters
-      : [];
+  // never read query.body.filters: it is client-controlled and skipped by core's raw-filter guard
+  const incoming = Array.isArray(query?.filters) ? query.filters : [];
 
   const withVirtual = term
     ? [...incoming, { field: VIRTUAL_FIELD, operator: 'eq', value: term }]
