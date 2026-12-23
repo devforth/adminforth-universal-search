@@ -29,12 +29,6 @@ export default class UniversalSearchPlugin extends AdminForthPlugin {
       throw new Error('[UniversalSearchPlugin] Missing required "columns" array in UniversalSearchPlugin options');
     }
 
-    columns.forEach(col => {
-      if (col.exact && col.caseSensitive) {
-        console.warn(`[UniversalSearchPlugin] Warning: column "${col.name}" has both exact=true and caseSensitive=true. Exact case-sensitive match implemented via LIKE without wildcards.`);
-      }
-    });
-
     const virtualFieldName = '_universal_search';
     const ephemeral = true;
 
@@ -79,11 +73,13 @@ export default class UniversalSearchPlugin extends AdminForthPlugin {
 const VIRTUAL_FIELD = '_universal_search';
 
 const transformFilters = (filters: any[]): any[] => {
+  const uuidColumns = new Set((this.resourceConfig.columns as any[]).filter(c => c._underlineType === 'uuid').map(c => c.name));
   return (filters ?? []).flatMap(f => {
     if (!f) return [];
     const op = String(f.operator ?? '').toLowerCase();
     if (op === 'or' || op === 'and') {
-      return [{ ...f, subFilters: transformFilters(f.subFilters || []) }];
+      const subFilters = transformFilters(f.subFilters || []);
+      return op === 'and' && !subFilters.length ? [] : [{ ...f, subFilters }];
     }
     if (f.field === VIRTUAL_FIELD) {
       const term = String(f.value ?? '').trim();
@@ -93,9 +89,10 @@ const transformFilters = (filters: any[]): any[] => {
       for (const col of columns) {
         const searchBy = (col.searchBy === 'labelOnly' ? 'keyOnly' : col.searchBy) || 'valueOnly';
         const add = (field: string) => {
-          if (col.exact) {
-            if (col.caseSensitive) sub.push(Filters.LIKE(field, term));      
-            else sub.push(Filters.EQ(field, term)); 
+          // Postgres refuses to compare a uuid column with a term that is not a uuid
+          const notUuid = uuidColumns.has(col.name) && !/^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(term);
+          if (col.exact && !notUuid) {
+            sub.push(Filters.EQ(field, term));
           } else {
             const likeVal = `${term}`;
             if (col.caseSensitive) sub.push(Filters.LIKE(field, likeVal));
@@ -123,7 +120,7 @@ const transformer = async ({ query }: { query: any }) => {
   ).trim();
 
   // never read query.body.filters: it is client-controlled and skipped by core's raw-filter guard
-  const incoming = Array.isArray(query?.filters) ? query.filters : [];
+  const incoming = [query?.filters ?? []].flat();
 
   const withVirtual = term
     ? [...incoming, { field: VIRTUAL_FIELD, operator: 'eq', value: term }]
