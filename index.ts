@@ -87,7 +87,8 @@ const transformFilters = (filters: any[]): any[] => {
       const sub: any[] = [];
 
       for (const col of columns) {
-        const searchBy = (col.searchBy === 'labelOnly' ? 'keyOnly' : col.searchBy) || 'valueOnly';
+        const hasKeyColumn = (this.resourceConfig.columns as any[]).some(c => c.name === `${col.name}__key`);
+        const searchBy = (hasKeyColumn && (col.searchBy === 'labelOnly' ? 'keyOnly' : col.searchBy)) || 'valueOnly';
         const add = (field: string) => {
           // Postgres refuses to compare a uuid column with a term that is not a uuid
           const notUuid = uuidColumns.has(col.name) && !/^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(term);
