@@ -59,6 +59,6 @@
     "typescript": "^7.0.2"
   },
   "peerDependencies": {
-    "adminforth": "^4.7.3"
+    "adminforth": "^5.0.0"
   }
 }

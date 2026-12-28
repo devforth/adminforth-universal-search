@@ -14,7 +14,7 @@
             <IconX
               v-if="localValue"
               @click="clear"
-              class="w-4 h-4 cursor-pointer text-lightInputIconColor hover:text-lightInputText dark:text-darkInputIconColor dark:hover:text-darkInputText transition-colors"
+              class="w-4 h-4 cursor-pointer text-text-muted hover:text-text transition-colors"
             />
           </template>
         </Input>
