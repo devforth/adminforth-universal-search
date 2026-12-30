@@ -84,7 +84,7 @@ Type into the input and (after debounce) the backend receives the term as a filt
 }
 ```
 
-`price` (marked `exact`) will be compared for exact match (no wildcards). Numeric heuristics may be applied in future versions (current implementation sends the same OR group regardless of numeric content — adjust logic in hook if you need number detection).
+`price` (marked `exact`) is compared for an exact match (no wildcards). It is not in the group above, because a number column can't hold `pent`: a column whose type does not fit the term is left out of the search. A search for `100` checks `price` too. When the term fits none of the columns, the list is empty.
 
 Press Enter to apply immediately without waiting for the debounce delay. Clearing the input removes the universal filter group entirely.
 

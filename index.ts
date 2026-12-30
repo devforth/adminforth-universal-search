@@ -1,5 +1,8 @@
-import { AdminForthPlugin, AdminForthResource, IAdminForth, AdminForthDataTypes, Filters } from 'adminforth';
+import { AdminForthPlugin, AdminForthBaseConnector, AdminForthResource, IAdminForth, AdminForthDataTypes, Filters } from 'adminforth';
 import { PluginOptions, UniversalSearchColumnConfig } from './types.js';
+
+const INTEGER_RE = /^-?\d+$/;
+const DATE_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 
 export default class UniversalSearchPlugin extends AdminForthPlugin {
   options: PluginOptions;
@@ -72,6 +75,16 @@ export default class UniversalSearchPlugin extends AdminForthPlugin {
 
 const VIRTUAL_FIELD = '_universal_search';
 
+// the core refuses the whole search when one column can't hold the term, 'pent' in a price
+const isAccepted = (filter: any): boolean => {
+  const connector = this.adminforth.connectors[this.resourceConfig.dataSource] as AdminForthBaseConnector;
+  try {
+    return connector.validateAndNormalizeFilters(filter, this.resourceConfig).ok;
+  } catch {
+    return false;
+  }
+};
+
 const transformFilters = (filters: any[]): any[] => {
   const uuidColumns = new Set((this.resourceConfig.columns as any[]).filter(c => c._underlineType === 'uuid').map(c => c.name));
   return (filters ?? []).flatMap(f => {
@@ -90,23 +103,32 @@ const transformFilters = (filters: any[]): any[] => {
         const hasKeyColumn = (this.resourceConfig.columns as any[]).some(c => c.name === `${col.name}__key`);
         const searchBy = (hasKeyColumn && (col.searchBy === 'labelOnly' ? 'keyOnly' : col.searchBy)) || 'valueOnly';
         const add = (field: string) => {
+          const column = this.resourceConfig.columns.find(c => c.name === field);
+          // Postgres refuses to compare these with any other text, the core does not check it. A bigint is a string column there
+          const isBigint = column?.type === AdminForthDataTypes.STRING && column._underlineType === 'int';
+          if (col.exact && ((isBigint && !INTEGER_RE.test(term)) || (column?.type === AdminForthDataTypes.DATE && !DATE_RE.test(term)))) return;
+
+          // core before 4.30.1 takes only numbers for these types. A longer integer stays a text, a JS number would round it
+          const isNumber = column?.type === AdminForthDataTypes.FLOAT
+            || (column?.type === AdminForthDataTypes.INTEGER && Number.isSafeInteger(Number(term)));
+          const value = isNumber ? Number(term) : term;
           // Postgres refuses to compare a uuid column with a term that is not a uuid
           const notUuid = uuidColumns.has(col.name) && !/^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(term);
-          if (col.exact && !notUuid) {
-            sub.push(Filters.EQ(field, term));
-          } else {
-            const likeVal = `${term}`;
-            if (col.caseSensitive) sub.push(Filters.LIKE(field, likeVal));
-            else if ((Filters as any).ILIKE) sub.push((Filters as any).ILIKE(field, likeVal));
-            else sub.push(Filters.LIKE(field, likeVal));
-          }
+          const operator = col.exact && !notUuid ? 'EQ' : col.caseSensitive ? 'LIKE' : 'ILIKE';
+          const filter = Filters[operator](field, value);
+          // an unknown column stays, the error of the core names it
+          if (!column || isAccepted(filter)) sub.push(filter);
         };
         if (searchBy === 'valueOnly') add(col.name);
         else if (searchBy === 'keyOnly') add(`${col.name}__key`);
         else { add(col.name); add(`${col.name}__key`); }
       }
 
-      if (!sub.length) return [];
+      if (!sub.length) {
+        // never true: without a filter the search would show all records
+        const { name } = this.resourceConfig.columns.find(c => c.primaryKey);
+        return [Filters.AND(Filters.IS_EMPTY(name), Filters.IS_NOT_EMPTY(name))];
+      }
       return [Filters.OR(...sub)];
     }
     return [f];

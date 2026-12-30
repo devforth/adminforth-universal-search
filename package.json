@@ -14,7 +14,8 @@
     "url": "https://github.com/devforth/adminforth-universal-search.git"
   },
   "scripts": {
-    "build": "tsc && rsync -av --exclude 'node_modules' custom dist/"
+    "build": "tsc && rsync -av --exclude 'node_modules' custom dist/",
+    "test": "pnpm build && node --test tests/*.test.mjs"
   },
   "keywords": [
     "adminforth",
