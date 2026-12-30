@@ -1,9 +1,6 @@
 import { AdminForthPlugin, AdminForthBaseConnector, AdminForthResource, IAdminForth, AdminForthDataTypes, Filters } from 'adminforth';
 import { PluginOptions, UniversalSearchColumnConfig } from './types.js';
 
-const INTEGER_RE = /^-?\d+$/;
-const DATE_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
-
 export default class UniversalSearchPlugin extends AdminForthPlugin {
   options: PluginOptions;
   resourceConfig!: AdminForthResource;
@@ -76,22 +73,25 @@ export default class UniversalSearchPlugin extends AdminForthPlugin {
 const VIRTUAL_FIELD = '_universal_search';
 
 // the core refuses the whole search when one column can't hold the term, 'pent' in a price
-const isAccepted = (filter: any): boolean => {
+const isAccepted = async (filter: any): Promise<boolean> => {
   const connector = this.adminforth.connectors[this.resourceConfig.dataSource] as AdminForthBaseConnector;
   try {
-    return connector.validateAndNormalizeFilters(filter, this.resourceConfig).ok;
+    if (filter.operator !== 'eq') return connector.validateAndNormalizeFilters(filter, this.resourceConfig).ok;
+    // only the database knows what it can compare with a time, an enum, a date or a short integer
+    await connector.getData({ resource: this.resourceConfig, limit: 1, offset: 0, sort: [], filters: Filters.AND(filter), getTotals: false });
+    return true;
   } catch {
     return false;
   }
 };
 
-const transformFilters = (filters: any[]): any[] => {
+const transformFilters = async (filters: any[]): Promise<any[]> => {
   const uuidColumns = new Set((this.resourceConfig.columns as any[]).filter(c => c._underlineType === 'uuid').map(c => c.name));
-  return (filters ?? []).flatMap(f => {
+  return (await Promise.all((filters ?? []).map(async f => {
     if (!f) return [];
     const op = String(f.operator ?? '').toLowerCase();
     if (op === 'or' || op === 'and') {
-      const subFilters = transformFilters(f.subFilters || []);
+      const subFilters = await transformFilters(f.subFilters || []);
       return op === 'and' && !subFilters.length ? [] : [{ ...f, subFilters }];
     }
     if (f.field === VIRTUAL_FIELD) {
@@ -102,26 +102,23 @@ const transformFilters = (filters: any[]): any[] => {
       for (const col of columns) {
         const hasKeyColumn = (this.resourceConfig.columns as any[]).some(c => c.name === `${col.name}__key`);
         const searchBy = (hasKeyColumn && (col.searchBy === 'labelOnly' ? 'keyOnly' : col.searchBy)) || 'valueOnly';
-        const add = (field: string) => {
+        const add = async (field: string) => {
           const column = this.resourceConfig.columns.find(c => c.name === field);
-          // Postgres refuses to compare these with any other text, the core does not check it. A bigint is a string column there
-          const isBigint = column?.type === AdminForthDataTypes.STRING && column._underlineType === 'int';
-          if (col.exact && ((isBigint && !INTEGER_RE.test(term)) || (column?.type === AdminForthDataTypes.DATE && !DATE_RE.test(term)))) return;
-
           // core before 4.30.1 takes only numbers for these types. A longer integer stays a text, a JS number would round it
-          const isNumber = column?.type === AdminForthDataTypes.FLOAT
-            || (column?.type === AdminForthDataTypes.INTEGER && Number.isSafeInteger(Number(term)));
+          // with strictFilters a part of a number is searched as typed
+          const isNumber = (col.exact || !(this.adminforth.connectors[this.resourceConfig.dataSource] as any).strictFilters)
+            && (column?.type === AdminForthDataTypes.FLOAT || (column?.type === AdminForthDataTypes.INTEGER && Number.isSafeInteger(Number(term))));
           const value = isNumber ? Number(term) : term;
           // Postgres refuses to compare a uuid column with a term that is not a uuid
           const notUuid = uuidColumns.has(col.name) && !/^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(term);
           const operator = col.exact && !notUuid ? 'EQ' : col.caseSensitive ? 'LIKE' : 'ILIKE';
           const filter = Filters[operator](field, value);
           // an unknown column stays, the error of the core names it
-          if (!column || isAccepted(filter)) sub.push(filter);
+          if (!column || await isAccepted(filter)) sub.push(filter);
         };
-        if (searchBy === 'valueOnly') add(col.name);
-        else if (searchBy === 'keyOnly') add(`${col.name}__key`);
-        else { add(col.name); add(`${col.name}__key`); }
+        if (searchBy === 'valueOnly') await add(col.name);
+        else if (searchBy === 'keyOnly') await add(`${col.name}__key`);
+        else { await add(col.name); await add(`${col.name}__key`); }
       }
 
       if (!sub.length) {
@@ -132,7 +129,7 @@ const transformFilters = (filters: any[]): any[] => {
       return [Filters.OR(...sub)];
     }
     return [f];
-  });
+  }))).flat();
 };
 
 const transformer = async ({ query }: { query: any }) => {
@@ -149,7 +146,7 @@ const transformer = async ({ query }: { query: any }) => {
     ? [...incoming, { field: VIRTUAL_FIELD, operator: 'eq', value: term }]
     : incoming;
 
-  const transformed = transformFilters(withVirtual);
+  const transformed = await transformFilters(withVirtual);
 
   query.filters = transformed;
   query.body = { ...(query.body || {}), filters: transformed };

@@ -8,6 +8,15 @@ class Connector extends AdminForthBaseConnector {
   setFieldValue(field, value) {
     return value;
   }
+
+  // refuses a value as the database would
+  async getDataWithOriginalTypes({ resource, filters }) {
+    for (const { field, value } of filters.subFilters) {
+      const { refuses } = resource.columns.find(({ name }) => name === field);
+      if (refuses?.test(value)) throw new Error(`invalid input: "${value}"`);
+    }
+    return [];
+  }
 }
 
 // filters the database gets after a search for `term`, `price` has the given type
@@ -38,10 +47,12 @@ for (const type of ['integer', 'float', 'decimal', 'datetime', 'boolean']) {
   }
 }
 
-// Postgres itself refuses to compare these, the core lets any text through. A bigint is a string column with int under it
+// the database itself refuses to compare these, the core lets any text through. A bigint is a string column with int under it
 for (const [name, priceType, fitting] of [
-  ['bigint', { type: 'string', _underlineType: 'int' }, '9007199254740993'],
-  ['date', { type: 'date' }, '2026-12-30'],
+  ['bigint', { type: 'string', _underlineType: 'int', refuses: /pent/ }, '9007199254740993'],
+  ['date', { type: 'date', refuses: /pent/ }, '2026-12-30'],
+  ['date in another form', { type: 'date', refuses: /pent/ }, 'Dec 30, 2026'],
+  ['enum', { type: 'unknown', refuses: /pent/ }, 'open'],
 ]) {
   test(`an exact ${name} column is searched only by a term it can hold`, async () => {
     const searchedColumns = [{ name: 'title' }, { name: 'price', exact: true }];
@@ -85,4 +96,9 @@ test('a term that fits none of the columns finds nothing, not all records', asyn
 
 test('a searched column which the resource does not have is still an error', async () => {
   await assert.rejects(search('pent', [{ name: 'title' }, { name: 'prise' }]), /Field 'prise' not found/);
+});
+
+test('an integer the column can not hold is left out', async () => {
+  const filters = await search('380501234567', [{ name: 'title' }, { name: 'price', exact: true }], { type: 'integer', refuses: /^380501234567$/ });
+  assert.deepEqual(filters, [{ operator: 'or', subFilters: [titleHas('380501234567')] }]);
 });
