@@ -30,10 +30,11 @@ import { IconX } from '@iconify-prerendered/vue-lucide';
 import { AdminForthFilterOperators } from '@/types/Common';
 import { useFiltersStore } from '@/stores/filters';
 
-const props = defineProps<{ meta?: any; resource?: any; adminUser?: any }>();
-const filtersStore = useFiltersStore();
+// an inline list passes its own filtersStore, on a list page the filters are global
+const props = defineProps<{ meta?: any; resource?: any; adminUser?: any; filtersStore?: any }>();
+const filtersStore = props.filtersStore ?? useFiltersStore();
 const field = '_universal_search';
-const appliedTerm = computed(() => filtersStore.filters.find(f => f.field === field)?.value ?? '');
+const appliedTerm = computed(() => filtersStore.filters.find((f: any) => f.field === field)?.value ?? '');
 const localValue = ref(appliedTerm.value);
 let t: any = null;
 let blockFilterUpdate = false;
@@ -47,7 +48,7 @@ watch(appliedTerm, (term) => {
 });
 
 function send(term?: string) {
-  adminforth?.list?.setFilter?.({
+  (props.filtersStore ?? adminforth?.list)?.setFilter?.({
     field,
     operator: AdminForthFilterOperators.EQ,
     value: term || '',
